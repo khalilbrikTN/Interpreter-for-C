@@ -1,0 +1,187 @@
+\documentclass[12pt]{article}
+\usepackage[utf8]{inputenc}
+\usepackage{geometry}
+\geometry{a4paper, margin=1in}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{titlesec}
+\usepackage{amsmath}
+\usepackage{graphicx}
+
+\definecolor{codegreen}{rgb}{0,0.6,0}
+\definecolor{codegray}{rgb}{0.5,0.5,0.5}
+\definecolor{codepurple}{rgb}{0.58,0,0.82}
+\definecolor{backcolour}{rgb}{0.95,0.95,0.92}
+
+\lstset{
+    backgroundcolor=\color{backcolour},   
+    commentstyle=\color{codegreen},
+    keywordstyle=\color{magenta},
+    numberstyle=\tiny\color{codegray},
+    stringstyle=\color{codepurple},
+    basicstyle=\ttfamily\footnotesize,
+    breakatwhitespace=false,         
+    breaklines=true,                 
+    captionpos=b,                    
+    keepspaces=true,                 
+    numbers=left,                    
+    numbersep=5pt,                  
+    showspaces=false,                
+    showstringspaces=false,
+    showtabs=false,                  
+    tabsize=2
+}
+
+\title{
+    \vspace{-2cm}
+    \textbf{Assignment 3: Interpreter for a C- Program} \\
+    \large CSCE 4101 -- Compiler Design
+}
+\author{
+    \textbf{Mohamed Khalil Brik} \\
+    Student ID: 900225905
+}
+\date{\today}
+
+\begin{document}
+
+\maketitle
+
+\section{Attribute Grammar Including Semantic Rules and Actions}
+
+The interpreter augments the existing recursive-descent parser with synthesized attributes (\texttt{type} and \texttt{val}) to evaluate expressions on the fly. Semantic actions are embedded directly into the parser functions, avoiding the need for an abstract syntax tree (AST). 
+
+An \texttt{exec} boolean flag is passed to all parsing functions. When \texttt{exec} is true, the operations update the program state; when \texttt{exec} is false (e.g., inside an unexecuted branch of an \texttt{if} statement or a terminated \texttt{while} loop), the parser continues to consume tokens for syntax validation but skips the semantic actions.
+
+\textbf{Example: \texttt{parseAddExpr(exec, type, val)}}
+\begin{lstlisting}[language=C++]
+expr $\rightarrow$ term1 { addop term_i }
+
+If exec == true:
+  1. Evaluate term1 (synthesizes type and val).
+  2. While token is PLUS or MINUS:
+       a. Evaluate term_i (synthesizes type2 and val2).
+       b. Check if type == type2. If not, trigger semantic error "Type mismatch in additive operation".
+       c. Update val = val +/- val2.
+\end{lstlisting}
+The same pattern applies to \texttt{term}, \texttt{factor}, and relational operations. Variables synthesize their values from the symbol table, while literals synthesize directly from their tokens.
+
+\section{Symbol Table Structure}
+
+The symbol table is implemented using a C++ \texttt{std::map<std::string, SymbolEntry>} for efficient $O(\log n)$ lookups based on the identifier name.
+
+Each \texttt{SymbolEntry} contains:
+\begin{itemize}
+    \item \texttt{name} (string): The identifier's name.
+    \item \texttt{type} (string): The data type ("int" or "float").
+    \item \texttt{size} (int): Represents the array length (1 for scalars, $>1$ for arrays).
+    \item \texttt{values} (\texttt{vector<float>}): A unified storage vector. \texttt{int} values are safely stored as floats internally to simplify storage management, and cast when necessary. Arrays allocate multiple elements in this vector.
+    \item \texttt{line\_number} (int): The line number where the variable was declared.
+\end{itemize}
+
+\section{Implementation Issues and Decisions}
+
+\begin{itemize}
+    \item \textbf{On-the-fly Execution of Loops}: Because the interpreter must run on the fly without an AST, \texttt{while} loops required a mechanism to rewind the parser. I implemented a \texttt{ParseState} struct to capture the current position in the source file (\texttt{ftell}), the line number, and the lookahead buffer state. The \texttt{saveState()} and \texttt{restoreState()} functions allow the parser to accurately rewind to the condition of the \texttt{while} loop and re-execute the block until the condition becomes false.
+    \item \textbf{Handling Text Mode End-Of-Lines}: Relying on \texttt{ftell} and \texttt{fseek} in Windows environments with standard text mode (\texttt{"r"}) can lead to offset inconsistencies due to CRLF translation. This was resolved by opening the file in binary mode (\texttt{"rb"}) and manually handling \texttt{\textbackslash r} carriage returns in the custom \texttt{sc\_getc()} scanner function.
+    \item \textbf{\texttt{read} and \texttt{write} Statements}: These statements were integrated directly into the \texttt{parseStmt} function. \texttt{write} utilizes \texttt{parseExpr} iteratively to support evaluating and printing variables or full expressions, delimited by commas.
+\end{itemize}
+
+\section{Handling Semantic Errors}
+
+Static semantics checks are performed primarily during execution. Error messages specify the line number and describe the violation explicitly. The interpreter reports the error but attempts to continue parsing gracefully to uncover further issues.
+
+The following semantic errors are detected and handled:
+\begin{enumerate}
+    \item \textbf{Undeclared Variables}: Checked during variable access in \texttt{parseFactor}, \texttt{parseAssignStmt}, and \texttt{parseReadStmt}. Yields: \texttt{"Variable '<name>' not declared before use."}
+    \item \textbf{Multiple Declarations}: Checked in \texttt{parseVarDecl}. Yields: \texttt{"Variable '<name>' already declared."}
+    \item \textbf{Type Mismatches}: Checked in all arithmetic operations (\texttt{+}, \texttt{-}, \texttt{*}, \texttt{/}), relational operations, and assignments. Yields: \texttt{"Type mismatch in <operation>."}
+    \item \textbf{Invalid Array Indices}: Array indices are enforced to be of type \texttt{int}. Accesses are bounds-checked against the \texttt{size} property in the symbol table. Yields: \texttt{"Array index out of bounds."} or \texttt{"Array index must be an integer."}
+    \item \textbf{Division by Zero}: Evaluated dynamically in \texttt{parseTerm}. Yields: \texttt{"Division by zero."}
+\end{enumerate}
+
+\section{Sample Runs of Test Cases}
+
+\subsection*{Input Source (\texttt{test.c-})}
+\begin{lstlisting}[language=C++]
+Program test {
+    int x;
+    int y;
+    float z;
+    x = 10;
+    y = 20;
+    z = 1.5;
+    while (x < y) {
+        x = x + 1;
+        z = z + 1.0;
+        write x, z;
+    }
+}
+\end{lstlisting}
+
+\subsection*{Interpreter Output}
+\begin{lstlisting}
+11 2.5 
+12 3.5 
+13 4.5 
+14 5.5 
+15 6.5 
+16 7.5 
+17 8.5 
+18 9.5 
+19 10.5 
+20 11.5 
+
+Program execution completed successfully.
+
+--- Symbol Table ---
+Name    Type    Size    Value   Line
+x       int     1       20      2
+y       int     1       20      3
+z       float   1       11.5    4
+\end{lstlisting}
+
+\subsection*{Semantic Errors Test Case (\texttt{test\_err.c-})}
+\begin{lstlisting}[language=C++]
+Program testerr {
+    int x;
+    float y;
+    int x;
+    x = 5;
+    z = 10;
+    x = 1.5;
+    x = x + y;
+    x = x / 0;
+}
+\end{lstlisting}
+
+\subsection*{Interpreter Output (Errors)}
+\begin{lstlisting}
+Semantic Error at line 5: Variable 'x' already declared.
+Semantic Error at line 6: Variable 'z' not declared before use.
+Semantic Error at line 7: Type mismatch in assignment
+Semantic Error at line 8: Type mismatch in additive operation
+Semantic Error at line 9: Division by zero
+
+Program execution completed successfully.
+
+--- Symbol Table ---
+Name    Type    Size    Value   Line
+x       int     1       0       2
+y       float   1       0       3
+\end{lstlisting}
+
+\section{Bonus: Interactive Web Frontend}
+
+As a bonus addition to the project, an interactive web application was developed to interface with the C- interpreter. The frontend was built using the Next.js framework (React) and features a premium dark-themed UI with a split-pane layout: a code editor on the left and a terminal output console on the right. 
+
+The web environment seamlessly executes the compiled C++ \texttt{interpreter.exe} binary in the background via a securely integrated API route and streams the output directly to the user's browser, providing an intuitive, modern platform to write and test C- programs.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=\textwidth]{frontend.png}
+    \caption{The interactive C- Interpreter Web Application.}
+\end{figure}
+
+\end{document}

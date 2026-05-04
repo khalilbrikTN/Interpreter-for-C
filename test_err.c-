@@ -1,0 +1,10 @@
+Program testerr {
+    int x;
+    float y;
+    int x;
+    x = 5;
+    z = 10;
+    x = 1.5;
+    x = x + y;
+    x = x / 0;
+}
